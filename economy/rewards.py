@@ -10,6 +10,9 @@ from collections import namedtuple
 
 from django.db import transaction
 from django.db.models import Count, Q, Sum
+from django.utils import timezone
+
+from core.context_processors import PARTY_DAY
 
 from .models import BalanceLog
 from .services import credit, lock, reclaim
@@ -160,12 +163,28 @@ def _wall(user):
         yield from _batches(R.WALL, profile.painted, WALL_BATCH, "клетки на Стене")
 
 
+def settled():
+    """Итоги взлома подведены: со 2 декабря — по календарю, а не по скину, чтобы начисленное
+    не пропало и после события."""
+    return timezone.localdate() >= PARTY_DAY
+
+
+def quest_share(found, total):
+    """Доля награды за ключ по сданным фрагментам: все — QUEST_KEY, часть — пропорционально."""
+    return round(QUEST_KEY * found / total) if total else 0
+
+
 def _quest(user):
-    """Ключ от взлома, введённый в консоли отсчёта (quest.keys.unlock)."""
-    from quest.models import Unlock
+    """Ключ от взлома: введён в консоли (quest.keys.unlock) или собран целиком (quest.keys.settle) —
+    QUEST_KEY; после итогов — доля за сданные фрагменты. Ключ строки один: дважды не заплатит."""
+    from quest.models import Find, Fragment, Unlock
 
     if Unlock.objects.filter(user=user).exists():
         yield Award(R.QUEST, "glitch-2026", QUEST_KEY, "ключ от взлома")
+    elif settled():
+        found, total = Find.objects.filter(user=user).count(), Fragment.objects.count()
+        if found:
+            yield Award(R.QUEST, "glitch-2026", quest_share(found, total), f"части ключа: {found} из {total}")
 
 
 def _moderated(user):

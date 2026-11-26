@@ -89,7 +89,7 @@ def open_case(user, case, luck=_luck):
         what = f"«{item.name}»" if item else f"{R(rarity).label}: всё уже есть, половина цены назад"
         spend(user, price - refund, BalanceLog.Reason.CASE, note=f"кейс «{case.name}» → {what}"[:200], key=f"case:{case.pk}")
     opening = CaseOpening.objects.create(user=user, case=case, item=item, rarity=rarity, paid=price, refund=refund)
-    opening.gift = reason  # подпись под рулеткой: «первый» или «праздничный» (cosmetics/_roulette.html)
+    opening.gift = reason  # подпись под рулеткой: «первый» или «2 декабря» (cosmetics/_roulette.html)
     return opening
 
 

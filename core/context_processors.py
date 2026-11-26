@@ -55,7 +55,7 @@ def zero():
 
 
 def party():
-    """Праздник после взлома: праздничная страница (quest) и кейс в подарок (cosmetics.cases)."""
+    """2 декабря, после взлома: страница итогов (quest) и кейс в подарок (cosmetics.cases)."""
     return today()[0] == "party"
 
 

@@ -11,7 +11,7 @@ from core.context_processors import zero
 from core.throttle import exhausted, strike
 from cosmetics.models import UserItem
 from economy import rewards
-from telegram.notify import SUPPORT, notify
+from users.models import User
 
 from .models import Broadcast, Find, Fragment, Unlock, bare
 
@@ -19,8 +19,6 @@ from .models import Broadcast, Find, Fragment, Unlock, bare
 WRONG_PER_HOUR = 20
 # Неверных ключей за час: перебором не взять, но смех на каждую попытку — запрос к базе.
 WRONG_KEYS_PER_HOUR = 10
-# О скольких первых вскрывших ключ сказать в телеграм поддержки.
-FIRST_FINDERS = 5
 REDACTED = "░░░░"
 FILE = re.compile(r"^(?:\./)?key/(\d+)\.frag$")
 
@@ -123,18 +121,34 @@ def unlock(user, attempt):
 
 @transaction.atomic
 def reward(user):
-    """Отметить вскрытый ключ, начислить токены, выдать рамку → рамка или None. О первых
-    FIRST_FINDERS — в чат поддержки, после коммита."""
-    _, new = Unlock.objects.get_or_create(user=user)
+    """Отметить вскрытый ключ, начислить токены, выдать рамку → рамка или None."""
+    Unlock.objects.get_or_create(user=user)
     rewards.sync(user)
     broadcast = Broadcast.current()
     frame = broadcast.frame if broadcast else None
     if frame:
         UserItem.objects.get_or_create(user=user, item=frame)
-    place = Unlock.objects.count()
-    if new and place <= FIRST_FINDERS:
-        transaction.on_commit(lambda: notify(SUPPORT, "quest/telegram_unlocked.html", {"person": user, "place": place}))
     return frame
+
+
+def settle(user):
+    """Итог взлома без ввода ключа, со 2 декабря (rewards.settled): сдал все фрагменты — как ввёл
+    ключ (запись, токены, рамка); часть — доля токенов (rewards._quest). Повтор ничего не меняет."""
+    if not rewards.settled():
+        return
+    done, total = progress(user)
+    if total and done >= total:
+        reward(user)
+    elif done:
+        rewards.sync(user)
+
+
+def settle_all():
+    """Итоги всем, кто сдавал фрагменты (quest.tasks.settle) → сколько человек."""
+    people = User.objects.filter(pk__in=Find.objects.values("user"))
+    for person in people:
+        settle(person)
+    return people.count()
 
 
 def match(copy):

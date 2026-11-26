@@ -86,10 +86,12 @@ def grouped(n):
 @login_not_required
 @require_safe
 def party(request):
-    """Праздник после взлома, 2 декабря — главная для всех (core.views.home). Числа настоящие,
-    имён нет. «Твой взлом» — свой ключ ячейками; гостю закрыт, без фрагментов карточки нет."""
+    """Итоги взлома, 2 декабря — главная для всех (core.views.home). Числа настоящие, имён нет.
+    «Твой взлом» — свой ключ ячейками и награда; гостю закрыт, без фрагментов карточки нет."""
     if not party_day():
         raise Http404
+    if request.user.is_authenticated:
+        keys.settle(request.user)  # если выдача 2 декабря (quest.tasks.settle) не дошла
     broadcast = Broadcast.current()
     numbers = [
         (Unlock.objects.count(), "нашли ключ"),
@@ -108,9 +110,11 @@ def party(request):
         length = len(KEY_GAP.join(cell["text"] for cell in cells))
         context["mine"] = {"cells": cells, "length": length, "total": len(slots)}
         if request.user.is_authenticated:
+            done = sum(1 for slot in slots if slot["value"])
             context["mine"].update(
-                done=sum(1 for slot in slots if slot["value"]),
+                done=done,
                 unlocked=Unlock.objects.filter(user=request.user).exists(),
                 reward=rewards.QUEST_KEY,
+                share=rewards.quest_share(done, len(slots)),
             )
     return render(request, "quest/party.html", context)

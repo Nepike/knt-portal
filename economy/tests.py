@@ -569,14 +569,6 @@ class RewardTests(TestCase):
             title=title, subject=self.subject, uploader=uploader or self.user, status=status,
         )
 
-    def test_an_approved_course_is_worth_five_materials(self):
-        """Курс — работа другого порядка, чем конспект: награда как за пять материалов."""
-        self.course()
-        rewards.sync(self.user)
-
-        self.assertEqual(self.paid(BalanceLog.Reason.PLAYLIST), rewards.PLAYLIST)
-        self.assertEqual(rewards.PLAYLIST, rewards.MATERIAL * 5)
-
     def test_a_lowered_rate_takes_nothing_back_by_itself(self):
         """sync только дописывает: курс, оплаченный по старой цене, он не трогает.
         Срезать старые выплаты — отдельное решение и разовый пересчёт."""

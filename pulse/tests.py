@@ -694,6 +694,7 @@ class SystemTabTests(TestCase):
         self.assertEqual(set(settings.CELERY_BEAT_SCHEDULE) - set(system.LABELS), set())
         self.assertEqual(when["Бэкап базы"], "каждый день в 3:40")
         self.assertEqual(when["Присмотр за принтерами"], "каждую минуту")
+        self.assertEqual(when["Итоги взлома"], "2 декабря в 0:05")
 
     def test_the_lockdown_is_switched_and_written_down(self):
         self.client.post(reverse("pulse_system_lockdown"), {"active": "1"})

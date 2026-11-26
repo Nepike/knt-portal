@@ -11,6 +11,12 @@
   <span class="skin-logo absolute inset-0"></span>
   <span class="skin-logo-masc">{% include "core/glitch/_smiley.html" with size="w-full h-full" mode="" %}</span>
 </span>
+{% elif site_theme == "party" %}
+{# Пластырь — без invert: бежевый в обеих темах. #}
+<span role="img" aria-label="Логотип" class="relative block {{ width }} aspect-square shrink-0">
+  <img src="{% static 'core/img/logo.svg' %}" alt="" class="w-full h-full dark:brightness-0 dark:invert">
+  <img src="{% static 'core/img/party/plaster.svg' %}" alt="" class="absolute inset-0 w-full h-full">
+</span>
 {% else %}
 <img src="{% static 'core/img/logo.svg' %}" alt="Логотип" class="{{ width }} aspect-square shrink-0 dark:brightness-0 dark:invert">
 {% endif %}

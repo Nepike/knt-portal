@@ -1,25 +1,30 @@
 {% extends "core/base.html" %}
-{% block title %}С праздником{% endblock %}
+{% load text_extras %}
+{% block title %}Итоги взлома{% endblock %}
 {% block meta %}<meta name="robots" content="noindex">{% endblock %}
 
 {% block content %}
 {% comment %}
-  Праздник после взлома (quest.views.party): числа настоящие, имён нет. Конфетти — всё время
-  (.party-confetti). Карточка рамки — если рамка назначена в «Квест → передача». Гостю
-  «Твой взлом» закрыт.
+  Итоги взлома (quest.views.party): окно терминала, тёмное в обеих темах; числа настоящие,
+  имён нет. Карточка рамки — если рамка назначена в «Квест → передача». Гостю «Твой взлом» закрыт.
 {% endcomment %}
-<div class="party-confetti" aria-hidden="true"></div>
-<section class="flex flex-col gap-4" aria-label="Праздник">
-  <div class="party-hero">
-    <span class="party-fw party-fw-a" aria-hidden="true"></span>
-    <span class="party-fw party-fw-b" aria-hidden="true"></span>
-    <span class="party-fw party-fw-c" aria-hidden="true"></span>
-    <p class="party-date">2 декабря · взлом окончен</p>
-    <h1 class="party-title">Сайт свободен!</h1>
-    <p class="party-lead">Взломщики ушли, всё вернулось на место — и светлая тема тоже. Спасибо всем, кто искал ключ. С праздником!</p>
-    <ul class="party-stats">
-      {% for number, label in numbers %}<li><b>{{ number }}</b>{{ label }}</li>{% endfor %}
-    </ul>
+<section class="flex flex-col gap-4" aria-label="Итоги взлома">
+  <div class="party-term">
+    {# Крестик — клетками 2×2, как в окнах призовой рамки: наклонная линия выходит кривой. #}
+    <div class="party-term-bar" aria-hidden="true">
+      <span>root@knt-mipt: ~</span>
+      <span class="party-term-btns"><span></span><span></span><span><svg viewBox="0 0 10 10" width="9" height="9" fill="#fff" shape-rendering="crispEdges"><path d="M0 0h2v2H0zM2 2h2v2H2zM4 4h2v2H4zM6 6h2v2H6zM8 8h2v2H8zM8 0h2v2H8zM6 2h2v2H6zM2 6h2v2H2zM0 8h2v2H0z"/></svg></span></span>
+    </div>
+    <div class="party-term-body">
+      <p class="party-term-line"><span class="party-term-prompt">root@knt-mipt:~#</span> ./takeover --stop</p>
+      <p class="party-term-line"><span class="party-term-ok">[ ok ]</span> взломщики покинули сервер</p>
+      <p class="party-term-line"><span class="party-term-ok">[ ok ]</span> светлая тема вернулась</p>
+      <p class="party-term-line"><span class="party-term-ok">[ ok ]</span> доступ возвращён студентам</p>
+      <h1 class="party-title">Сайт свободен!</h1>
+      <ul class="party-stats">
+        {% for number, label in numbers %}<li><b>{{ number }}</b>{{ label }}</li>{% endfor %}
+      </ul>
+    </div>
   </div>
 
   {# Колонок по числу карточек; уже — по две: втроём ключ в «Твой взлом» мельчал бы. #}
@@ -47,7 +52,7 @@
       {# Ключ ячейками одной строкой: --key-len — длина в знаках, по ней css подбирает шрифт. #}
       <p class="party-key" style="--key-len: {{ mine.length }}" aria-hidden="true">{% for cell in mine.cells %}<span{% if not cell.open %} class="party-key-lost"{% endif %}>{{ cell.text }}</span>{% if not forloop.last %} {% endif %}{% endfor %}</p>
       {% if request.user.is_authenticated %}
-      <p class="text-sm leading-relaxed text-slate-500 dark:text-slate-400">Сдано фрагментов: {{ mine.done }} из {{ mine.total }}. {% if mine.unlocked %}Ключ вскрыт — тебе {{ mine.reward }} токенов.{% else %}Ключ остался у взломщиков.{% endif %}</p>
+      <p class="text-sm leading-relaxed text-slate-500 dark:text-slate-400">Сдано фрагментов: {{ mine.done }} из {{ mine.total }}. {% if mine.unlocked %}Ключ собран — тебе {{ mine.reward }} токенов.{% elif mine.done %}За них — {{ mine.share }} {{ mine.share|plural:"токен,токена,токенов" }}.{% else %}Ключ остался у взломщиков.{% endif %}</p>
       {% else %}
       <p class="text-sm leading-relaxed text-slate-500 dark:text-slate-400">Чтобы узнать свои результаты, войди.</p>
       <a href="{% url 'login' %}?next={{ request.path|urlencode }}" class="btn btn-brand self-start mt-auto">Войти</a>

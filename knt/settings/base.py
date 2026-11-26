@@ -204,6 +204,11 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": 300.0,
         "options": {"expires": 290},
     },
+    # Итоги взлома (quest): призы без ввода ключа и доли за фрагменты — раз, 2 декабря.
+    "settle-quest": {
+        "task": "quest.tasks.settle",
+        "schedule": crontab(minute=5, hour=0, day_of_month=2, month_of_year=12),
+    },
 }
 
 # Токен пекарни (docs/media-pipeline.md). Пусто — приёмка закрыта: её ручки открыты без входа.

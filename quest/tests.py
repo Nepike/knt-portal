@@ -7,7 +7,6 @@ from zoneinfo import ZoneInfo
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError
-from django.template.loader import render_to_string
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
@@ -22,6 +21,7 @@ from users.models import User
 
 from . import keys
 from .models import Broadcast, Clue, Find, Fragment, Tally, Unlock
+from .tasks import settle as settle_task
 from .templatetags.quest_extras import JOURNAL_STEP, ROUND, VEIL, clues
 
 # Полночь 1 декабря 2026 по Москве — в миллисекундах, как их ждёт браузер.
@@ -411,37 +411,6 @@ class UnlockTests(QuestCase):
         self.assertEqual(self.paid(), [1500])
         self.assertTrue(UserItem.objects.filter(user=self.person, item=frame).exists())
 
-    @patch("quest.keys.FIRST_FINDERS", 2)
-    def test_support_hears_of_the_first_few_who_opened_it(self):
-        self.client.force_login(make_user("first@t.local", name="Анна", surname="Первая"))
-        with patch("quest.keys.notify") as notify:
-            with self.captureOnCommitCallbacks() as callbacks:
-                self.unlock("7f3a b0b0 c4fe")
-            notify.assert_not_called()  # только после коммита: откат не должен звонить
-            for callback in callbacks:
-                callback()
-        runner_up = make_user("second@t.local")
-        self.client.force_login(runner_up)
-        with patch("quest.keys.notify") as second, self.captureOnCommitCallbacks(execute=True):
-            self.unlock("7f3a b0b0 c4fe")
-            self.unlock("7f3a b0b0 c4fe")  # повтор того же — не новость
-            keys.reward(runner_up)  # и выдача по второму кругу, мимо консоли, — тоже
-        self.client.force_login(make_user("third@t.local"))
-        with patch("quest.keys.notify") as third, self.captureOnCommitCallbacks(execute=True):
-            self.unlock("7f3a b0b0 c4fe")
-
-        chat, template, context = notify.call_args.args
-        self.assertEqual((chat, context["place"], context["person"].full_name), ("support", 1, "Первая Анна"))
-        self.assertEqual(second.call_count, 1)
-        third.assert_not_called()
-
-    def test_the_support_message_names_the_finder(self):
-        person = make_user("first@t.local", name="Анна", surname="Первая")
-
-        text = render_to_string("quest/telegram_unlocked.html", {"person": person, "place": 1})
-
-        self.assertIn("1-й: <b>Первая Анна</b>", text)
-
     def test_without_a_frame_there_are_only_tokens(self):
         self.client.force_login(self.person)
 
@@ -693,6 +662,95 @@ class PageClueTests(QuestCase):
         self.assertNowhere("фрагмент", page)
 
 
+class SettleTests(QuestCase):
+    """2 декабря — итоги без ввода ключа: все фрагменты — как ключ, часть — доля токенов."""
+
+    def setUp(self):
+        super().setUp()
+        self.fragments = [Fragment.objects.create(number=n, value=v) for n, v in enumerate(("7f3a", "b0b0", "c4fe", "d00d", "e9e9", "f00f", "1337"), 1)]
+        self.frame = make_frame("Битый смайл")
+        Broadcast.objects.create(frame=self.frame)
+        self.after = patch("economy.rewards.settled", return_value=True)
+
+    def finder(self, email, found):
+        person = make_user(email)
+        for fragment in self.fragments[:found]:
+            Find.objects.create(user=person, fragment=fragment)
+        return person
+
+    def paid(self, person):
+        return list(BalanceLog.objects.filter(wallet__user=person, reason=BalanceLog.Reason.QUEST).values_list("amount", flat=True))
+
+    def test_shares_are_proportional(self):
+        self.assertEqual([rewards.quest_share(n, 7) for n in range(8)], [0, 214, 429, 643, 857, 1071, 1286, 1500])
+
+    def test_all_fragments_count_as_the_key(self):
+        person = self.finder("all@t.local", 7)
+        with self.after:
+            keys.settle(person)
+            keys.settle(person)  # повтор ничего не меняет
+        self.assertTrue(Unlock.objects.filter(user=person).exists())
+        self.assertEqual(self.paid(person), [1500])
+        self.assertTrue(UserItem.objects.filter(user=person, item=self.frame).exists())
+
+    def test_part_of_the_key_earns_a_share_and_no_frame(self):
+        person = self.finder("part@t.local", 3)
+        with self.after:
+            keys.settle(person)
+        self.assertEqual(self.paid(person), [643])
+        self.assertFalse(Unlock.objects.filter(user=person).exists())
+        self.assertFalse(UserItem.objects.filter(user=person, item=self.frame).exists())
+
+    def test_one_who_typed_the_key_gets_it_all_whatever_they_found(self):
+        person = self.finder("typed@t.local", 1)
+        Unlock.objects.create(user=person)
+        with self.after:
+            rewards.sync(person)
+        self.assertEqual(self.paid(person), [1500])
+
+    def test_before_the_day_nothing_is_paid(self):
+        whole, part = self.finder("all@t.local", 7), self.finder("part@t.local", 3)
+        with patch("economy.rewards.timezone.localdate", return_value=datetime(2026, 12, 1).date()):
+            keys.settle(whole)
+            rewards.sync(part)
+        self.assertEqual(self.paid(whole) + self.paid(part), [])
+        self.assertFalse(Unlock.objects.exists())
+        with patch("economy.rewards.timezone.localdate", return_value=datetime(2026, 12, 2).date()):
+            keys.settle(part)
+        self.assertEqual(self.paid(part), [643])
+
+    def test_the_task_settles_everyone_who_found_something(self):
+        people = [self.finder("all@t.local", 7), self.finder("six@t.local", 6), self.finder("one@t.local", 1)]
+        bystander = make_user("none@t.local")
+        with self.after:
+            self.assertEqual(settle_task(), 3)
+        self.assertEqual([self.paid(person) for person in people], [[1500], [1286], [214]])
+        self.assertEqual(self.paid(bystander), [])
+
+    def test_the_task_runs_once_on_the_morning_of_the_second(self):
+        from django.conf import settings
+
+        entry = settings.CELERY_BEAT_SCHEDULE["settle-quest"]
+        self.assertEqual(entry["task"], "quest.tasks.settle")
+        schedule = entry["schedule"]
+        self.assertEqual((schedule.month_of_year, schedule.day_of_month, schedule.hour, schedule.minute), ({12}, {2}, {0}, {5}))
+
+    @override_settings(SITE_THEME="party")
+    def test_the_results_page_settles_the_visitor_and_names_the_share(self):
+        person = self.finder("part@t.local", 3)
+        self.client.force_login(person)
+        with self.after:
+            response = self.client.get(reverse("party"))
+        self.assertContains(response, "Сдано фрагментов: 3 из 7. За них — 643 токена.")
+        self.assertEqual(self.paid(person), [643])
+
+    def test_no_message_goes_to_support(self):
+        person = self.finder("all@t.local", 7)
+        with self.after, patch("telegram.notify.notify") as notify, self.captureOnCommitCallbacks(execute=True):
+            keys.settle(person)
+        notify.assert_not_called()
+
+
 @override_settings(SITE_THEME="party")
 class PartyTests(QuestCase):
     """2 декабря — праздник после взлома: праздничная страница, ссылка в шапке, тема снова своя."""
@@ -767,7 +825,7 @@ class PartyTests(QuestCase):
         # --key-len — вся строка в знаках, с пробелом между ячейками: 4+1+4+1+4.
         self.assertIn('<p class="party-key" style="--key-len: 14" aria-hidden="true">'
                       '<span>7f3a</span> <span>b0b0</span> <span class="party-key-lost">░░░░</span></p>', page)
-        self.assertIn("Сдано фрагментов: 2 из 3. Ключ остался у взломщиков.", page)
+        self.assertIn("Сдано фрагментов: 2 из 3. За них — 1000 токенов.", page)
 
     def test_one_who_opened_the_key_is_told_the_reward(self):
         Fragment.objects.create(number=1, value="7f3a")
@@ -775,7 +833,7 @@ class PartyTests(QuestCase):
         Unlock.objects.create(user=person)
         self.client.force_login(person)
 
-        self.assertContains(self.page(), "Сдано фрагментов: 0 из 1. Ключ вскрыт — тебе 1500 токенов.")
+        self.assertContains(self.page(), "Сдано фрагментов: 0 из 1. Ключ собран — тебе 1500 токенов.")
 
     def test_a_guest_is_asked_to_log_in_for_the_results(self):
         Fragment.objects.create(number=1, value="7f3a")
@@ -799,6 +857,41 @@ class PartyTests(QuestCase):
 
         self.assertContains(self.client.get(reverse("material_list")), f'href="{reverse("party")}" class="party-pill"')
         self.assertNotContains(self.page(), 'class="party-pill"')
+
+    def test_the_day_is_not_called_a_holiday(self):
+        """Это конец события, а не праздник (решение пользователя 27 ноя): ни на итогах, ни в шапке."""
+        self.client.force_login(make_user())
+
+        for response in (self.page(), self.client.get(reverse("material_list"))):
+            with self.subTest(url=response.request["PATH_INFO"]):
+                self.assertNotContains(response, "праздник")
+                self.assertNotContains(response, "Праздник")
+        self.assertContains(self.page(), "<title>Итоги взлома - ")
+        self.assertContains(self.client.get(reverse("material_list")), 'aria-label="Итоги взлома"')
+
+    def test_the_results_are_a_terminal_and_nothing_falls_by_itself(self):
+        page = self.page().content.decode()
+
+        self.assertIn('class="party-term"', page)
+        self.assertIn("./takeover --stop", page)
+        self.assertNotIn("party-confetti", page)
+        self.assertNotIn("party-fw", page)
+
+    def test_the_popper_is_in_every_header_and_its_script_only_today(self):
+        self.assertContains(self.page(), "data-popper")  # гость, страница итогов
+        self.client.force_login(make_user())
+        for url in (reverse("party"), reverse("material_list")):
+            with self.subTest(url=url):
+                page = self.client.get(url).content.decode()
+                self.assertIn("data-popper", page)
+                self.assertIn("core/js/party.js", page)
+        with self.settings(SITE_THEME="glitch"):
+            self.assertNotIn("party.js", self.client.get(reverse("material_list")).content.decode())
+
+    def test_the_logo_wears_a_plaster(self):
+        self.assertContains(self.page(), "core/img/party/plaster.svg")
+        with self.settings(SITE_THEME="default"):
+            self.assertNotContains(self.client.get(reverse("about")), "plaster.svg")
 
     def test_the_theme_is_ones_own_again(self):
         """Тёмную тему праздник не навязывает, и переключатель снова работает."""

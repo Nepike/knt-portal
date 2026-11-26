@@ -16,7 +16,7 @@ from .models import Funding, Inquiry, Lockdown
 @login_not_required
 def home(request):
     """Корень: вошедшим — материалы, гостям — «О сайте». В глитч-скин — страница отсчёта
-    (quest), в праздник — праздничная."""
+    (quest), 2 декабря — итоги взлома."""
     theme = site_today()[0]
     if theme == "glitch":
         return redirect("countdown")

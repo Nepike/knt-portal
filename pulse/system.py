@@ -31,7 +31,9 @@ LABELS = {
     "sweep-storage": "Уборка бакета",
     "watch-printers": "Присмотр за принтерами",
     "watch-bakeries": "Присмотр за пекарней",
+    "settle-quest": "Итоги взлома",
 }
+MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря")
 PING_WAIT = 5  # секунд ждём ответа воркера; дольше держать запрос незачем
 
 
@@ -39,7 +41,11 @@ def _when(schedule):
     if isinstance(schedule, crontab):
         hours, minutes = sorted(schedule.hour), sorted(schedule.minute)
         if len(hours) == 1 and len(minutes) == 1:
-            return f"каждый день в {hours[0]}:{minutes[0]:02d}"
+            at = f"{hours[0]}:{minutes[0]:02d}"
+            days, months = sorted(schedule.day_of_month), sorted(schedule.month_of_year)
+            if len(days) == 1 and len(months) == 1:  # раз в году, как итоги взлома
+                return f"{days[0]} {MONTHS[months[0] - 1]} в {at}"
+            return f"каждый день в {at}"
         return str(schedule)
     seconds = int(getattr(schedule, "total_seconds", lambda: schedule)())
     return "каждую минуту" if seconds == 60 else f"каждые {seconds} с"

@@ -2067,8 +2067,8 @@ class GlitchSkinTests(TestCase):
 
     def test_every_picture_the_skin_markup_names_is_in_place(self):
         """На бою `{% static %}` на файл, которого нет, — это ошибка 500 на каждой странице."""
-        for template in ("core/_logo.html", "core/halloween/_ghost.html"):
-            source = (settings.BASE_DIR / "core" / "templates" / template).read_text(encoding="utf-8")
+        for template in ("core/templates/core/_logo.html", "core/templates/core/halloween/_ghost.html", "quest/templates/quest/_popper.html"):
+            source = (settings.BASE_DIR / template).read_text(encoding="utf-8")
             names = re.findall(r"{% static '([^']+)' %}", source)
 
             self.assertTrue(names, template)

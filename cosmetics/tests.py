@@ -1360,7 +1360,7 @@ class PartyCaseTests(TestCase):
 
         self.assertContains(self.client.get(reverse("shop")), "сегодня — любой — в подарок")
         response = self.client.post(reverse("case_open", args=[self.case.pk]), headers={"HX-Request": "true"})
-        self.assertContains(response, "праздничный — в подарок")
+        self.assertContains(response, "2 декабря — в подарок")
 
 
 class CaseAdminTests(TestCase):

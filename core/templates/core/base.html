@@ -33,6 +33,7 @@
   <script defer src="{% static 'core/js/components.js' %}"></script>
   {# Глитч-скин — своим файлом: нужен две недели в году #}
   {% if site_theme == "glitch" %}<script defer src="{% static 'core/js/glitch.js' %}"></script>{% endif %}
+  {% if site_theme == "party" %}<script defer src="{% static 'core/js/party.js' %}"></script>{% endif %}
   {# Плагины Alpine — сюда: они вешаются на alpine:init, значит грузиться должны ДО ядра #}
   {% block plugins %}{% endblock %}
   <script defer src="{% static 'core/vendor/alpine.min.js' %}"></script>
@@ -165,7 +166,7 @@
         {# Закладка — только на странице вещи; что помечать, кладёт сама страница (bookmarks.views.button). #}
         {% if bookmark %}{% include "bookmarks/_button.html" with kind=bookmark.kind item=bookmark.item saved=bookmark.saved only %}{% endif %}
         {# Напоминание прошедшему по белому списку: остальные видят страницу закрытия. #}
-        {% if site_theme == "glitch" %}{% include "quest/_pill.html" %}{% elif site_theme == "party" and request.resolver_match.url_name != "party" %}{% include "quest/_party_pill.html" %}{% endif %}
+        {% if site_theme == "glitch" %}{% include "quest/_pill.html" %}{% elif site_theme == "party" %}{% include "quest/_popper.html" %}{% if request.resolver_match.url_name != "party" %}{% include "quest/_party_pill.html" %}{% endif %}{% endif %}
         {% if request.lockdown %}
         <a href="{% url 'lockdown' %}" title="Сайт закрыт для всех, кроме белого списка" class="inline-flex items-center gap-1.5 mr-1 rounded-full px-3 py-1 text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"><i class="fa-solid fa-lock"></i><span class="max-sm:hidden">Сайт закрыт</span></a>
         {% endif %}
@@ -206,6 +207,7 @@
           <a href="{% url 'material_list' %}" class="top-link">Студентам</a>
           <a href="{% url 'contacts' %}" class="top-link {% if section == 'contacts' %}top-link-active{% endif %}">Контакты</a>
         </nav>
+        {% if site_theme == "party" %}{% include "quest/_popper.html" %}{% endif %}
         {% include "core/_theme_toggle.html" %}
       </div>
     </header>
