@@ -14,9 +14,9 @@ class PrinterAdmin(admin.ModelAdmin):
     fieldsets = (
         (None, {"fields": ("name", "place", "queue", "address", "active", "duplex")}),
         ("Себестоимость", {"fields": ("paper_sheet", "toner_price", "toner_yield", "drum_price", "drum_yield", "toner_factor")}),
-        ("Что прислал агент", {"fields": ("state", "state_text", "toner_percent", "page_counter", "seen_at", "alert")}),
+        ("Что прислал агент", {"fields": ("state", "state_text", "toner_percent", "page_counter", "seen_at", "trouble", "trouble_since", "alert")}),
     )
-    readonly_fields = ("state", "state_text", "toner_percent", "page_counter", "seen_at", "alert")
+    readonly_fields = ("state", "state_text", "toner_percent", "page_counter", "seen_at", "trouble", "trouble_since", "alert")
 
 
 class WeekFilter(admin.SimpleListFilter):

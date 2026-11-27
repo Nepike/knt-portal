@@ -1390,11 +1390,14 @@ class CleanupTests(TestCase):
         self.assertFalse(self.kept(job))
 
 
+@override_settings(PRINT_AGENT_TOKEN=TOKEN)
 class AlertTests(TestCase):
-    """Телеграм о принтерах: одно сообщение на смену, а не на каждое показание."""
+    """Телеграм о принтерах: тревога — о неполадке, что держится пять минут, и одна на смену,
+    а не на каждое показание."""
 
     def setUp(self):
-        self.printer = make_printer(place="М4, 2 этаж")
+        self.start = timezone.now()
+        self.printer = make_printer(place="М4, 2 этаж", seen_at=self.start)
         patch = mock.patch("printing.alerts.notify")
         self.sent = patch.start()
         self.addCleanup(patch.stop)
@@ -1406,33 +1409,77 @@ class AlertTests(TestCase):
         Printer.objects.filter(pk=self.printer.pk).update(**fields)
         self.printer.refresh_from_db()
 
-    @override_settings(PRINT_AGENT_TOKEN=TOKEN)
-    def test_the_agents_readings_bring_one_message_per_change(self):
-        report = lambda state: self.client.post(  # noqa: E731
-            reverse("printagent_status"), json.dumps({"printers": [{"id": self.printer.pk, "state": state}]}),
-            content_type="application/json", headers={"Authorization": f"Bearer {TOKEN}"},
-        )
+    def at(self, minute):
+        """Часы сайта на такой-то минуте от начала теста."""
+        return mock.patch("django.utils.timezone.now", return_value=self.start + timedelta(minutes=minute))
 
-        for state in ("no_paper", "no_paper", "no_paper", "ready"):
-            report(state)
+    def report(self, minute, state, **item):
+        """Показание агента; без печати он шлёт их раз в минуту."""
+        with self.at(minute):
+            self.client.post(
+                reverse("printagent_status"), json.dumps({"printers": [{"id": self.printer.pk, "state": state, **item}]}),
+                content_type="application/json", headers={"Authorization": f"Bearer {TOKEN}"},
+            )
+
+    def watch(self, minute):
+        with self.at(minute):
+            tasks.watch_printers()
+
+    def test_a_cassette_pulled_out_and_back_within_a_minute_says_nothing(self):
+        """На проде так было десять раз за месяц: «нет бумаги» на 20–60 секунд."""
+        self.report(0, "no_paper")
+        self.watch(0.5)
+        self.report(1, "ready")
+        self.watch(1.5)
+
+        self.assertEqual(self.said(), [])
+
+    def test_a_trouble_that_holds_brings_one_alarm_then_one_all_clear(self):
+        for minute in range(5):
+            self.report(minute, "no_paper")
+            self.watch(minute + 0.5)
+        self.assertEqual(self.said(), [])
+
+        self.report(5, "no_paper")
+        self.assertEqual(self.said(), ["нет бумаги"])
+
+        for minute in range(6, 9):
+            self.watch(minute - 0.5)
+            self.report(minute, "no_paper")
+        self.report(9, "ready")
+        self.report(10, "ready")
 
         self.assertEqual(self.said(), ["нет бумаги", ""])
 
-    def test_low_toner_is_told_once(self):
-        self.set(toner_percent=7)
+    def test_silence_counts_from_the_last_word_and_its_end_is_told(self):
+        """О своём молчании агент не скажет — его замечает задача раз в минуту. Пять минут
+        тишины — уже тревога, ещё пять ждать не нужно."""
+        self.report(0, "ready")
+        self.watch(4)
+        self.assertEqual(self.said(), [])
 
-        alerts.check(self.printer)
-        alerts.check(self.printer)
+        self.watch(5.5)
+        self.watch(6.5)
+        self.assertEqual(self.said(), ["агент печати молчит — печать стоит"])
+
+        self.report(7, "ready")
+        self.assertEqual(self.said(), ["агент печати молчит — печать стоит", ""])
+
+    def test_low_toner_is_told_once(self):
+        for minute in range(8):
+            self.report(minute, "ready", toner=7)
 
         self.assertEqual(self.said(), ["тонер заканчивается"])
 
-    def test_a_silent_agent_is_noticed_by_the_minute_task(self):
-        self.set(seen_at=timezone.now() - timedelta(minutes=6))
+    def test_a_short_trouble_amid_a_told_one_says_nothing(self):
+        """Тонер на исходе — это неделями; минутный сбой SNMP за это время — не новость."""
+        self.report(0, "ready", toner=7)
+        self.report(5, "ready", toner=7)
+        self.report(6, "offline")
+        self.report(7, "ready", toner=7)
+        self.report(8, "ready", toner=7)
 
-        tasks.watch_printers()
-        tasks.watch_printers()
-
-        self.assertEqual(self.said(), ["агент печати молчит — печать стоит"])
+        self.assertEqual(self.said(), ["тонер заканчивается"])
 
     def test_a_printer_never_heard_from_is_not_an_alarm(self):
         """Принтер только что завели в админке, агента ещё нет — это не поломка."""
@@ -1453,22 +1500,19 @@ class AlertTests(TestCase):
 
     def test_the_message_says_what_is_wrong_and_who_waits(self):
         make_job(make_user("p@t.local"), self.printer, status=Status.QUEUED, submitted_at=timezone.now())
-        self.set(state="no_paper", state_text="Добавьте бумагу")
+        for minute in (0, 5):
+            self.report(minute, "no_paper", panel="Добавьте бумагу")
 
-        alerts.check(self.printer)
-        context = self.sent.call_args.args[2]
-        text = render_to_string("telegram/printer.html", context)
+        text = render_to_string("telegram/printer.html", self.sent.call_args.args[2])
 
         self.assertIn("М4, 2 этаж", text)
         self.assertIn("нет бумаги, в очереди 1 задание", text)
         self.assertIn("На панели: Добавьте бумагу", text)
 
     def test_the_way_back_is_told_with_what_it_was(self):
-        self.set(state="jam")
-        alerts.check(self.printer)
-        self.set(state="ready")
+        for minute, state in ((0, "jam"), (5, "jam"), (6, "ready")):
+            self.report(minute, state)
 
-        alerts.check(self.printer)
         text = render_to_string("telegram/printer.html", self.sent.call_args.args[2])
 
         self.assertIn("снова в порядке (было: замятие бумаги)", text)

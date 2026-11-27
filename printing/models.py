@@ -49,7 +49,9 @@ class Printer(models.Model):
     toner_percent = models.PositiveSmallIntegerField("тонер, %", null=True, blank=True)
     page_counter = models.PositiveIntegerField("счётчик оттисков", null=True, blank=True)
     seen_at = models.DateTimeField("показания от", null=True, blank=True)
-    # О какой неполадке уже написали (printing.alerts): пишем при смене, а не с каждым показанием.
+    # Для тревог (printing.alerts): какая неполадка видна и с каких пор — и о какой уже написали.
+    trouble = models.CharField("неполадка сейчас", max_length=12, blank=True)
+    trouble_since = models.DateTimeField("неполадка с", null=True, blank=True)
     alert = models.CharField("о чём сообщено", max_length=12, blank=True)
 
     class Meta:
