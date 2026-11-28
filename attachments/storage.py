@@ -1,4 +1,5 @@
 import os
+import unicodedata
 from contextlib import suppress
 from pathlib import Path
 from uuid import uuid4
@@ -58,7 +59,8 @@ def random_key(folder, filename):
     """Ключ с uuid: иначе библиотеку перебрали бы по адресам. Имя файла — в конце, длинное
     подрезаем (при скачивании имя берётся из File.name)."""
     prefix = f"{folder}/{uuid4().hex}/"
-    name = Path(filename).name
+    # Управляющие и невидимые знаки — вон: на ключе с ними R2 отвечает пятисоткой на ListObjects.
+    name = "".join(char for char in Path(filename).name if not unicodedata.category(char).startswith("C"))
     suffix = Path(name).suffix[:20]  # расширение бережём целиком, по нему выбирается значок
     stem = name[: len(name) - len(suffix)][: max(KEY_MAX - len(prefix) - len(suffix), 1)]
     return f"{prefix}{stem or 'file'}{suffix}"
@@ -115,20 +117,42 @@ def drop_prefix(prefix):
     файловые поля). В S3 — пакетами по тысяче. Возвращает, сколько сняли."""
     storage = file_storage()
     prefix = prefix.strip("/")
-    keys = list(_under(storage, prefix))
     if isinstance(storage, FileSystemStorage):
+        keys = list(_under(storage, prefix))
         for key in keys:
             storage.delete(key)
         _drop_empty_dirs(storage, prefix)
         return len(keys)
 
-    # Ключ в бакете идёт с префиксом хранилища, а listdir отдаёт путь без него.
-    location = f"{storage.location}/" if getattr(storage, "location", "") else ""
+    # Плоским листингом v2: `listdir` ходит старым ListObjects, а его R2 роняет пятисоткой на ключе
+    # с управляющим знаком. Заодно запрос один на тысячу ключей, а не на каждую подпапку.
+    keys = [_prefixed(storage, key) for key, _, _ in _listing(storage, prefix)]
     client = storage.connection.meta.client
     for start in range(0, len(keys), BATCH):
-        batch = [{"Key": location + key} for key in keys[start:start + BATCH]]
+        batch = [{"Key": key} for key in keys[start:start + BATCH]]
         client.delete_objects(Bucket=storage.bucket_name, Delete={"Objects": batch, "Quiet": True})
     return len(keys)
+
+
+def _listing(storage, prefix):
+    """Постраничный обход бакета под префиксом: (ключ без префикса хранилища, дата, вес)."""
+    client = storage.connection.meta.client
+    keep = f"{storage.location}/" if getattr(storage, "location", "") else ""
+    token = {}
+    while True:
+        answer = client.list_objects_v2(
+            Bucket=storage.bucket_name, Prefix=_prefixed(storage, prefix.strip("/")) + "/", **token,
+        )
+        for item in answer.get("Contents", []):
+            yield item["Key"][len(keep):], item.get("LastModified"), item.get("Size", 0)
+        if not answer.get("IsTruncated"):
+            return
+        token = {"ContinuationToken": answer["NextContinuationToken"]}
+
+
+def _prefixed(storage, key):
+    """Ключ так, как он лежит В БАКЕТЕ: с префиксом хранилища, если тот задан."""
+    return f"{storage.location}/{key}" if getattr(storage, "location", "") else key
 
 
 def media_fields():

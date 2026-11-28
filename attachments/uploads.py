@@ -18,7 +18,7 @@ from PIL import Image as PilImage
 from .media import media_url
 from .models import File, Image, human_size
 from .scrub import Unreadable, scrub
-from .storage import content_type, file_storage, random_key
+from .storage import _listing, _prefixed, content_type, file_storage, random_key
 
 MB = 1024 * 1024
 # Через приложение файл держит воркер и место на диске — лимит скромный.
@@ -308,27 +308,6 @@ def listed(prefix):
 
         return {key: (storage.get_modified_time(key), storage.size(key)) for key in _under(storage, prefix.strip("/"))}
     return {key: (modified, size) for key, modified, size in _listing(storage, prefix)}
-
-
-def _listing(storage, prefix):
-    """Постраничный обход бакета под префиксом: (ключ без префикса хранилища, дата, вес)."""
-    client = storage.connection.meta.client
-    keep = f"{storage.location}/" if getattr(storage, "location", "") else ""
-    token = {}
-    while True:
-        answer = client.list_objects_v2(
-            Bucket=storage.bucket_name, Prefix=_prefixed(storage, prefix.strip("/")) + "/", **token,
-        )
-        for item in answer.get("Contents", []):
-            yield item["Key"][len(keep):], item.get("LastModified"), item.get("Size", 0)
-        if not answer.get("IsTruncated"):
-            return
-        token = {"ContinuationToken": answer["NextContinuationToken"]}
-
-
-def _prefixed(storage, key):
-    """Ключ так, как он лежит В БАКЕТЕ: с префиксом хранилища, если тот задан."""
-    return f"{storage.location}/{key}" if getattr(storage, "location", "") else key
 
 
 def adopt_token(key, name):

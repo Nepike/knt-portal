@@ -266,6 +266,13 @@ class RandomKeyTests(SimpleTestCase):
         self.assertTrue(first.startswith("books/"))
         self.assertTrue(first.endswith("/Зорич том 1.pdf"))
 
+    def test_control_and_invisible_characters_leave_the_name(self):
+        # Имя от браузера бывает битым, а на ключе с управляющим знаком R2 роняет листинг папки.
+        key = random_key("printing", " 57C;LB0B\x16 9776415516​.pdf")
+
+        self.assertTrue(key.endswith("/ 57C;LB0B 9776415516.pdf"), repr(key))
+        self.assertTrue(random_key("printing", "\x16\x07").endswith("/file"))
+
 
 class MediaImageTests(TestCase):
     """Отдача картинки без nginx — так работает разработка."""
@@ -974,22 +981,51 @@ class ScheduleTests(TestCase):
 class DropPrefixBatchTests(SimpleTestCase):
     """Ветка для бакета: поштучно у двухчасовой лекции — 2400 запросов. На диске её не проверить."""
 
-    def test_keys_go_in_batches_of_a_thousand(self):
+    def bucket(self, keys):
+        """Хранилище с префиксом `dev` над этими ключами: ListObjectsV2 отдаёт их страницами
+        по тысяче, как S3. Старый ListObjects (им ходит `listdir`) R2 роняет на ключе
+        с управляющим знаком — здесь он не должен понадобиться вовсе."""
         storage = fake_storage()
         storage.location = "dev"
-        # Плоская папка на 2500 кусков: столько выходит у лекции часа на три.
-        storage.listdir.side_effect = lambda folder: ([], [f"seg{n:05d}.m4s" for n in range(2500)])
+        stored = sorted(f"dev/{key}" for key in keys)
 
+        def page(Bucket, Prefix, ContinuationToken="0"):
+            found = [key for key in stored if key.startswith(Prefix)]
+            start = int(ContinuationToken)
+            answer = {"Contents": [{"Key": key} for key in found[start:start + 1000]], "IsTruncated": False}
+            if start + 1000 < len(found):
+                answer.update(IsTruncated=True, NextContinuationToken=str(start + 1000))
+            return answer
+
+        storage.connection.meta.client.list_objects_v2.side_effect = page
+        storage.listdir.side_effect = AssertionError("listdir ходит старым ListObjects")
+        return storage
+
+    def drop(self, storage, prefix):
+        """→ (сколько сняли, ключи по запросам на удаление)."""
         with mock.patch("attachments.storage.file_storage", return_value=storage):
-            dropped = drop_prefix("lectures/abc/0")
-
+            dropped = drop_prefix(prefix)
         calls = storage.connection.meta.client.delete_objects.call_args_list
-        sizes = [len(call.kwargs["Delete"]["Objects"]) for call in calls]
+        return dropped, [[item["Key"] for item in call.kwargs["Delete"]["Objects"]] for call in calls]
 
-        self.assertEqual(dropped, 2500)
-        self.assertEqual(sizes, [1000, 1000, 500])
-        # Префикс хранилища listdir не отдаёт, а в бакете он часть ключа.
-        self.assertEqual(calls[0].kwargs["Delete"]["Objects"][0]["Key"], "dev/lectures/abc/0/seg00000.m4s")
+    def test_keys_go_in_batches_of_a_thousand(self):
+        # Две дорожки по 1250 кусков: столько выходит у лекции часа на три.
+        keys = ["lectures/abc/master.m3u8"] + [
+            f"lectures/abc/{track}/seg{n:04d}.m4s" for track in (0, 1) for n in range(1250)
+        ]
+        dropped, batches = self.drop(self.bucket([*keys, "lectures/abcd/master.m3u8"]), "lectures/abc/")
+
+        self.assertEqual(dropped, 2501)
+        self.assertEqual([len(batch) for batch in batches], [1000, 1000, 501])
+        # С префиксом хранилища — в бакете он часть ключа; соседняя папка `abcd` цела.
+        self.assertEqual(sorted(sum(batches, [])), [f"dev/{key}" for key in sorted(keys)])
+
+    def test_a_key_with_a_control_character_goes_with_its_folder(self):
+        keys = ["printing/f/ 57C;LB0B\x16 9776415516.pdf", "printing/f/print.pdf", "printing/f/pages/0001.jpg"]
+        dropped, batches = self.drop(self.bucket(keys), "printing/f")
+
+        self.assertEqual(dropped, 3)
+        self.assertEqual(sorted(sum(batches, [])), [f"dev/{key}" for key in sorted(keys)])
 
 
 def picture(kind="PNG", name=None):
